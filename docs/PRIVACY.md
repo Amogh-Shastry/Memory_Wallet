@@ -1,7 +1,7 @@
 # Privacy Policy — Memory Wallet
 
-**Last updated:** October 29, 2026
-**Applies to:** Memory Wallet Chrome extension v1.0.0 (and later), distributed via the Chrome Web Store.
+**Last updated:** December 29, 2026
+**Applies to:** Memory Wallet Chrome extension v1.1.0 (and later), distributed via the Chrome Web Store.
 
 Memory Wallet is **local-first by design**. We do not operate a backend, we do not create accounts, and we do not collect analytics.
 
@@ -10,7 +10,7 @@ Memory Wallet is **local-first by design**. We do not operate a backend, we do n
 - All your memories, profiles, permissions, and request logs are stored **only on your device** in `chrome.storage.local` and `IndexedDB`.
 - Nothing is uploaded to our servers — because there are no servers.
 - The extension makes **no outbound network requests at all**. The open-source embedding model ships inside the extension package rather than being downloaded at runtime.
-- Every request is logged locally — query, memories shared, and decision — so you can audit exactly what was shared and when.
+- Every request is logged locally — query, matched memory IDs, and decision — so you can audit which memories were matched and what you decided. Memory text itself is not copied into the log.
 
 ## Data we store (on-device only)
 
@@ -19,7 +19,7 @@ Memory Wallet is **local-first by design**. We do not operate a backend, we do n
 | Profiles (name, icon, description) | `chrome.storage.local` (`mw_profiles`) | Context boundaries you create |
 | Memories (content, category, importance, origin, context, previousValues) | `chrome.storage.local` (`mw_memories`) + vectors in `IndexedDB` (`memory-wallet-embeddings`) | Matched locally to answer your questions. `origin` records where a fact came from, `context` the section of an imported answer, and `previousValues` older values an update replaced. All stay on-device. |
 | Permissions (AI app × profile → allow/deny/ask) | `chrome.storage.local` (`mw_permissions`) | Enforce your sharing rules |
-| Request log (query, categories, matched IDs, status) | `chrome.storage.local` (`mw_requests`, last 100) | Audit trail — memory content itself is not duplicated in the log |
+| Request log (query, categories, matched memory IDs, status/duration, timestamps) | `chrome.storage.local` (`mw_requests`, last 100) | Audit trail — memory content itself is not duplicated in the log; viewing a request resolves its IDs against current memories (edited memories show current text, deleted ones are omitted) |
 | Settings | `chrome.storage.local` (`mw_settings`) | Your preferences |
 
 All keys are prefixed `mw_`. Uninstalling the extension deletes `chrome.storage.local`. You can also wipe everything via **Dashboard → Settings → Factory reset** (also clears `IndexedDB` vectors).

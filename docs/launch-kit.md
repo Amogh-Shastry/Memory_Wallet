@@ -1,4 +1,4 @@
-# Memory Wallet — Launch Kit (v1.0)
+# Memory Wallet — Launch Kit (v1.1)
 
 > Audience: mainstream ChatGPT/Claude users. Tone: plain, no jargon. Trust anchor: local-only + private by design.
 
@@ -26,11 +26,11 @@ When you hit Enter, your message pauses and a Memory Request card appears — wh
 Startup ≠ Work ≠ Personal. Each profile is a separate context. Switch the active profile in the popup — the on-page pill updates live. The card even lets you tap a different profile before you allow.
 
 **3. Nothing leaves this device. Ever. And you can check.**
-No backend, no account, no analytics. Memories live in your browser's local storage. The extension's bundled JavaScript runs on your device — open `chrome://extensions` → Inspect views, or watch the Network tab while you use it. Every request is also logged in the dashboard with the exact memories that were shared.
+No backend, no account, no analytics. Memories live in your browser's local storage. The extension's bundled JavaScript runs on your device — open `chrome://extensions` → Inspect views, or watch the Network tab while you use it. Every request is also logged in the dashboard with the query, matched memories, decision, and timestamp.
 
 ### How it works (3 steps, matches the wizard)
 
-1. **Set up in 30 seconds** — import your real ChatGPT memory JSON, load sample data, or start empty. Pick your active profile.
+1. **Set up in 30 seconds** — paste what ChatGPT/Claude already knows about you (or use one-click import), review every fact, and pick your active profile. JSON import and sample data are under Advanced.
 2. **Ask AI normally** — on ChatGPT or Claude, type your question and press Enter.
 3. **Approve and send** — review the preview, pick Once / Session / Always, hit Allow. The AI answers with your context.
 
@@ -38,12 +38,12 @@ No backend, no account, no analytics. Memories live in your browser's local stor
 
 > Local-only by design · Works on ChatGPT & Claude · No account · No data leaves your device
 
-After you have 5–10 beta users, replace with a single quote: *"Finally I can let ChatGPT help with LIBRO without pasting my whole background every time."*
+After you have 5–10 beta users, replace with a single quote: *[PLACEHOLDER: beta user quote — e.g. "Finally I can let ChatGPT help with my project without pasting my whole background every time."]*
 
 ### FAQ
 
 **Is my data safe?**
-Yes. Everything is stored in `chrome.storage.local` on your device. There is no server. If you uninstall the extension, the data is gone unless you exported it. Every request is logged in the dashboard, so you can audit exactly what was shared and when.
+Yes. Everything is stored in `chrome.storage.local` and `IndexedDB` on your device. There is no server. If you uninstall the extension, the data is gone unless you exported it. Every request is logged in the dashboard with the query, matched memories, decision, and timestamp, so you can audit what happened and when.
 
 **Which AI apps work?**
 ChatGPT (`chatgpt.com`) and Claude (`claude.ai`) today. More providers are added via one small adapter file each — Gemini is next on the list.
@@ -55,12 +55,12 @@ Free during the beta/validation period.
 Detection lives in one file per provider (`src/providers/chatgpt.ts`). We ship fixes quickly, and the on-page pill lets you manually re-trigger sharing if auto-detection misses a send.
 
 **Can I bring my existing ChatGPT memories?**
-Yes. Dashboard → Memories → Import ChatGPT memory JSON. Paste the list from Settings → Personalization → Memory → Manage, or import your data-export `memories.json`. Duplicates are skipped, categories inferred.
+Yes. Use the one-click import button on the on-page pill, paste the answer into the setup wizard, or import JSON under Advanced. Duplicates are skipped, categories inferred, and changed facts go through review.
 
 ### CTA section
 
 **Head:** Be first to try it.
-**Body:** Join the waitlist — we'll invite a small beta group as the storage layer stabilizes. No spam, one email when your invite is ready.
+**Body:** Join the waitlist — we'll invite a small beta group as invites roll out. No spam, one email when your invite is ready. `[PLACEHOLDER: waitlist URL / form endpoint]`
 **Fields:** Email + one optional question (see Validation kit below)
 **Button:** Join waitlist
 **Microcopy below button:** Local-only · Private by design · Unsubscribe anytime.
@@ -85,7 +85,7 @@ Yes. Dashboard → Memories → Import ChatGPT memory JSON. Paste the list from 
 
 **Setup:**
 - 1920×1080 recording viewport, bookmarks bar hidden, one clean ChatGPT tab, new chat.
-- Personal profile active with the real `import-files/personal.json` memories. The card picks 5: name, career status, education, academic topics, leadership/extracurriculars.
+- Personal profile active with sample memories. The card picks 5: name, career status, education, academic topics, leadership/extracurriculars.
 - Record against the controlled ChatGPT stage (`scripts/recordLiveDemo.mjs`) so the take is deterministic. The extension and every wallet surface are real; do not screenshot during the video take.
 - No baked-in captions in the recording — overlays are added in post by `scripts/editDemo.mjs`.
 
@@ -94,8 +94,8 @@ Yes. Dashboard → Memories → Import ChatGPT memory JSON. Paste the list from 
 | 1 | Title card. | `Memory Wallet` / `Your AI memory. Your rules.` | 3.0s |
 | 2 | Type the Personal networking question and press Enter. | `Ask ChatGPT a question, just like normal.` | 4.25s |
 | 3 | The send pauses; the permission card shows 5 Personal memories. Hold so the viewer can read the preview. | `The send pauses. Five Personal memories appear — nothing is sent yet.` | 4.15s |
-| 4 | Click **Share & Send**. The answer streams in, mentioning Souhadra and MS Ramaiah Institute of Technology. | `Approve once. Only those five memories are shared.` → `The reply uses your context — no copy-paste, no re-explaining.` | 6.67s |
-| 5 | Cut to Dashboard → Requests: the request is logged with the exact memories, decision, and timestamp. | `Every request is logged on your device, with the exact memories shared.` | 3.4s |
+| 4 | Click **Share & Send**. The answer streams in, using details from the approved memories. | `Approve once. Only those five memories are shared.` → `The reply uses your context — no copy-paste, no re-explaining.` | 6.67s |
+| 5 | Cut to Dashboard → Requests: the request is logged with the matched memories, decision, and timestamp. | `Every request is logged on your device, with the matched memories, decision, and timestamp.` | 3.4s |
 | 6 | End card. No CTA. | `Memory Wallet` / `Your AI memory. Your rules.` / `Local-only. Nothing leaves your device.` | 3.4s |
 
 **Editing notes:**
@@ -120,9 +120,9 @@ So I built Memory Wallet — a local-first Chrome extension. When you press Ente
 
 Everything stays on your device — no backend, no account, no analytics. Every request is logged locally, so you can audit exactly what was shared.
 
-It's v1.0 — works on ChatGPT and Claude, ~30MB local model for semantic matching, one-time download then offline.
+It's v1.1 — works on ChatGPT and Claude. The ~23 MB local model is bundled inside the extension package (~26 MB download from the store), with no runtime download and no network access.
 
-Looking to validate if people actually want this. If you do, join the waitlist [link] — inviting a small beta as the storage layer settles. Happy to answer anything, and brutal feedback welcome.
+Looking to validate if people actually want this. If you do, join the waitlist [PLACEHOLDER: waitlist URL] — inviting a small beta as invites roll out. Happy to answer anything, and brutal feedback welcome.
 
 [attach demo GIF]
 
@@ -141,11 +141,11 @@ Deny = your question sent unchanged.
 
 **3/4** Profiles are boundaries. Startup ≠ Work ≠ Personal. Switch in the popup, the on-page pill updates live.
 
-100% local. No backend. Every request is logged on your device, with the exact memories that were shared.
+100% local. No backend. Every request is logged on your device with the matched memories, decision, and timestamp.
 
-**4/4** It's v1.0 on ChatGPT + Claude. Trying to validate demand before I ship wider.
+**4/4** It's v1.1 on ChatGPT + Claude. Trying to validate demand before I ship wider.
 
-If you want in → [waitlist link]
+If you want in → [PLACEHOLDER: waitlist URL]
 
 What would you trust / not trust about an AI remembering you?
 
@@ -157,7 +157,7 @@ What would you trust / not trust about an AI remembering you?
 
 ## 4. Validation kit
 
-### Form (Tally / Formspree — 2 fields)
+### Form (Tally / Formspree — 2 fields; `[PLACEHOLDER: form endpoint — choose before launch]`)
 
 1. **Email** (required) — label: `Email`
 2. **Optional:** `What would you trust — or not trust — about an AI remembering you?` (textarea, placeholder: `e.g., I want it to remember my project context but not my personal notes`)

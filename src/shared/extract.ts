@@ -119,7 +119,7 @@ function wordCount(text: string): number {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
-/** "I built LIBRO. It's a chatbot." is one fact, not two. */
+/** "I built ExampleApp. It's a chatbot." is one fact, not two. */
 function mergeContinuations(sentences: string[]): string[] {
   const out: string[] = [];
   for (const sentence of sentences) {

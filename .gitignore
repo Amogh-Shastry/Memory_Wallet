@@ -9,6 +9,7 @@ scripts/.actions.mjs
 chatgpt-memories.json
 import-files/
 scripts/fixtures/know-me-answer.md
+scripts/split-memory.mjs
 
 # Vendored embedding model — run `npm run fetch:model` (hash-pinned)
 models/
@@ -37,6 +38,7 @@ src/test/demoStage.ts
 
 # Duplicate brand exports and loose artwork
 brand/
+scripts/icons.mjs
 Memory-Wallet-Brand-Pack/
 memory-wallet-brand/
 icon 1.png

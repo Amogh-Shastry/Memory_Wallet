@@ -92,7 +92,9 @@ export function App() {
             </button>
           ))}
         </nav>
-        <div className="sidebar-foot">Local-only · v1.0.0</div>
+        <div className="sidebar-foot">
+          Local-only · v{chrome.runtime.getManifest?.().version ?? "1.1.0"}
+        </div>
       </aside>
 
       <main className="content">
