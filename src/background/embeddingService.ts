@@ -17,6 +17,7 @@ import {
 } from "../shared/vectorStore";
 import { nowISO } from "../shared/constants";
 import { EMBED_MSG } from "../shared/messages";
+import { embedBudgetMs, isNoReceiverError } from "../shared/embedBudget";
 import type { Memory } from "../shared/types";
 
 /** Embed the section heading with the fact so "faculty outreach" matches the
@@ -45,18 +46,29 @@ export async function setEmbedStatus(patch: Partial<EmbedStatus>): Promise<void>
   await chrome.storage.local.set({ mw_embed_status: { ...cur, ...patch, updatedAt: nowISO() } });
 }
 
+let offscreenCreating: Promise<boolean> | null = null;
+
 export async function ensureOffscreen(): Promise<boolean> {
-  try {
-    if (await (chrome.offscreen as unknown as { hasDocument: () => Promise<boolean> }).hasDocument()) return true;
-    await chrome.offscreen.createDocument({
-      url: OFFSCREEN_URL,
-      reasons: ["WORKERS" as unknown as chrome.offscreen.Reason],
-      justification: "Run the local embedding model for semantic memory search",
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  // Startup warm-up, an AI tab's WARMUP message, and the indexer can all race
+  // to create the offscreen page. Chrome rejects the second createDocument,
+  // so share one in-flight attempt instead of treating it as a failure.
+  if (offscreenCreating) return offscreenCreating;
+  offscreenCreating = (async () => {
+    try {
+      if (await (chrome.offscreen as unknown as { hasDocument: () => Promise<boolean> }).hasDocument()) return true;
+      await chrome.offscreen.createDocument({
+        url: OFFSCREEN_URL,
+        reasons: ["WORKERS" as unknown as chrome.offscreen.Reason],
+        justification: "Run the local embedding model for semantic memory search",
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      offscreenCreating = null;
+    }
+  })();
+  return offscreenCreating;
 }
 
 /* ------------------------------ embed requests --------------------------- */
@@ -64,6 +76,7 @@ export async function ensureOffscreen(): Promise<boolean> {
 let seq = 0;
 const pending = new Map<number, (vectors: number[][] | null) => void>();
 let lastEmbedError: string | null = null;
+let modelKnownWarm = false;
 
 /** The offscreen host sends the real failure reason; surface it in status. */
 export function takeEmbedError(): string | null {
@@ -77,8 +90,40 @@ export function handleEmbedResult(message: { type?: string; reqId?: number; ok?:
   const resolve = pending.get(message.reqId ?? -1);
   pending.delete(message.reqId ?? -1);
   if (!message.ok) lastEmbedError = message.error ?? "embedding failed";
+  else modelKnownWarm = true;
   resolve?.(message.ok ? (message.vectors ?? null) : null);
   return true;
+}
+
+/** Embed one user query directly from the background (one shared vector for
+ *  every profile preview). Uses a short wait while the model is still cold so
+ *  a held question never sits behind a wasm/model load. */
+export async function embedQueryText(query: string): Promise<number[] | null> {
+  const vectors = await embedTexts([query], embedBudgetMs(modelKnownWarm));
+  if (vectors?.[0]) {
+    modelKnownWarm = true;
+    return vectors[0];
+  }
+  return null;
+}
+
+/**
+ * Send one embed request to the offscreen page. That page registers its listener a moment
+ * after `createDocument` resolves, so the first send can find nobody listening. That used to
+ * be swallowed, which cost the caller its whole timeout (30 s for indexing). Retry the
+ * "no receiver yet" case with a short backoff, and stop once the caller has given up.
+ */
+async function sendEmbedRequest(reqId: number, texts: string[]): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!pending.has(reqId)) return;
+    try {
+      await chrome.runtime.sendMessage({ type: EMBED_MSG.EMBED_QUERY, reqId, texts });
+      return;
+    } catch (err) {
+      if (!isNoReceiverError(err)) return;
+      await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    }
+  }
 }
 
 export function embedTexts(texts: string[], timeoutMs = 4000): Promise<number[][] | null> {
@@ -88,9 +133,7 @@ export function embedTexts(texts: string[], timeoutMs = 4000): Promise<number[][
     const reqId = ++seq;
     return new Promise<number[][] | null>((resolve) => {
       pending.set(reqId, resolve);
-      void chrome.runtime
-        .sendMessage({ type: EMBED_MSG.EMBED_QUERY, reqId, texts })
-        .catch(() => undefined);
+      void sendEmbedRequest(reqId, texts);
       setTimeout(() => {
         if (pending.has(reqId)) {
           pending.delete(reqId);
@@ -114,6 +157,7 @@ export async function ensureIndex(force = false): Promise<void> {
   }
   indexing = true;
   try {
+    let forcePass = force;
     do {
       needsRecheck = false;
       const memories = await getMemories();
@@ -128,8 +172,9 @@ export async function ensureIndex(force = false): Promise<void> {
 
       // Re-embed missing or changed memories.
       const stale = memories.filter(
-        (m) => force || !byId.has(m.id) || byId.get(m.id)!.contentHash !== hashContent(embedText(m)),
+        (m) => forcePass || !byId.has(m.id) || byId.get(m.id)!.contentHash !== hashContent(embedText(m)),
       );
+      forcePass = false;
 
       if (stale.length === 0) {
         await setEmbedStatus({ state: "ready", indexed: memories.length, total: memories.length });
@@ -157,7 +202,7 @@ export async function ensureIndex(force = false): Promise<void> {
             total: memories.length,
             error: detail
               ? `Embedding failed: ${detail.slice(0, 240)}`
-              : "embedding unavailable (offline or model failed to load)",
+              : "embedding model did not respond in time (it ships inside the extension, so this is not a network problem) — try Rebuild index",
           });
           return;
         }
