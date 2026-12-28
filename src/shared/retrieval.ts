@@ -9,7 +9,7 @@ import { analyzeQuery, buildDf, isCompoundFalseFriend, scoreMatch, type RankDoc 
 export { inferCategoriesFromQuery } from "./classify";
 
 /** Minimum cosine similarity for a semantic match. */
-const SEMANTIC_THRESHOLD = 0.38;
+const SEMANTIC_THRESHOLD = 0.25;
 /** Above this, a semantic match outranks any keyword-only match. */
 const SEMANTIC_STRONG = 0.58;
 /** Cold-start budget for the local model — long enough that a worker wake-up
@@ -56,7 +56,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
 }
 
 /** Ask the background (which routes to the offscreen model host) for one embedding. */
-async function embedQuery(query: string): Promise<number[] | null> {
+export async function embedQuery(query: string): Promise<number[] | null> {
   try {
     if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return null;
     const res = (await withTimeout(
@@ -101,6 +101,7 @@ export async function retrieveRelevantMemories(
   query: string,
   profileId: string,
   limit = 5,
+  getQueryVector?: () => Promise<number[] | null>,
 ): Promise<RetrievedMemory[]> {
   const memories = await getMemoriesForProfile(profileId);
   if (memories.length === 0) return [];
@@ -169,7 +170,7 @@ export async function retrieveRelevantMemories(
     try {
       const vectors = (await withTimeout(getVectorsByProfile(profileId), 3000)) ?? [];
       if (vectors.length > 0) {
-        const queryVector = await embedQuery(query);
+        const queryVector = await (getQueryVector ? getQueryVector() : embedQuery(query));
         if (queryVector) {
           for (const vector of vectors) {
             const similarity = cosine(queryVector, vector.vector);

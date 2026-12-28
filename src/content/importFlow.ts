@@ -86,7 +86,7 @@ interface Panel {
 }
 
 async function openPanel(inner: string): Promise<Panel> {
-  await ensureContentFont();
+  void ensureContentFont();
   const h = document.createElement("div");
   h.id = "memory-wallet-import-root";
   const shadow = h.attachShadow({ mode: "open" });

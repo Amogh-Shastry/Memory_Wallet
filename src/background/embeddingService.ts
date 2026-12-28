@@ -104,73 +104,81 @@ export function embedTexts(texts: string[], timeoutMs = 4000): Promise<number[][
 /* ------------------------------ index upkeep ----------------------------- */
 
 let indexing = false;
+let needsRecheck = false;
 
 export async function ensureIndex(force = false): Promise<void> {
-  if (indexing) return;
+  if (indexing) {
+    // Coalesce concurrent memory mutations so the new items still get indexed.
+    needsRecheck = true;
+    return;
+  }
   indexing = true;
   try {
-    const memories = await getMemories();
-    const existing = await getAllVectors();
-    const byId = new Map(existing.map((v) => [v.memoryId, v]));
+    do {
+      needsRecheck = false;
+      const memories = await getMemories();
+      const existing = await getAllVectors();
+      const byId = new Map(existing.map((v) => [v.memoryId, v]));
 
-    // Drop vectors for memories that no longer exist.
-    const orphanIds = existing
-      .filter((v) => !memories.some((m) => m.id === v.memoryId))
-      .map((v) => v.memoryId);
-    if (orphanIds.length > 0) await deleteVectors(orphanIds);
+      // Drop vectors for memories that no longer exist.
+      const orphanIds = existing
+        .filter((v) => !memories.some((m) => m.id === v.memoryId))
+        .map((v) => v.memoryId);
+      if (orphanIds.length > 0) await deleteVectors(orphanIds);
 
-    // Re-embed missing or changed memories.
-    const stale = memories.filter(
-      (m) => force || !byId.has(m.id) || byId.get(m.id)!.contentHash !== hashContent(embedText(m)),
-    );
-
-    if (stale.length === 0) {
-      await setEmbedStatus({ state: "ready", indexed: memories.length, total: memories.length });
-      return;
-    }
-
-    await setEmbedStatus({
-      state: "indexing",
-      indexed: memories.length - stale.length,
-      total: memories.length,
-    });
-
-    for (let i = 0; i < stale.length; i += 16) {
-      const batch = stale.slice(i, i + 16);
-      // First call loads the bundled model from disk — generous, but bounded.
-      const vectors = await embedTexts(
-        batch.map(embedText),
-        30000,
+      // Re-embed missing or changed memories.
+      const stale = memories.filter(
+        (m) => force || !byId.has(m.id) || byId.get(m.id)!.contentHash !== hashContent(embedText(m)),
       );
-      if (!vectors) {
-        const detail = takeEmbedError();
-        await setEmbedStatus({
-          state: "error",
-          indexed: i,
-          total: memories.length,
-          error: detail
-            ? `Embedding failed: ${detail.slice(0, 240)}`
-            : "embedding unavailable (offline or model failed to load)",
-        });
-        return;
+
+      if (stale.length === 0) {
+        await setEmbedStatus({ state: "ready", indexed: memories.length, total: memories.length });
+        continue;
       }
-      await putVectors(
-        batch.map((m, j) => ({
-          memoryId: m.id,
-          profileId: m.profileId,
-          vector: vectors[j] ?? [],
-          contentHash: hashContent(embedText(m)),
-          updatedAt: nowISO(),
-        })),
-      );
+
       await setEmbedStatus({
         state: "indexing",
-        indexed: i + batch.length,
+        indexed: memories.length - stale.length,
         total: memories.length,
       });
-    }
 
-    await setEmbedStatus({ state: "ready", indexed: memories.length, total: memories.length });
+      for (let i = 0; i < stale.length; i += 16) {
+        const batch = stale.slice(i, i + 16);
+        // First call loads the bundled model from disk — generous, but bounded.
+        const vectors = await embedTexts(
+          batch.map(embedText),
+          30000,
+        );
+        if (!vectors) {
+          const detail = takeEmbedError();
+          await setEmbedStatus({
+            state: "error",
+            indexed: i,
+            total: memories.length,
+            error: detail
+              ? `Embedding failed: ${detail.slice(0, 240)}`
+              : "embedding unavailable (offline or model failed to load)",
+          });
+          return;
+        }
+        await putVectors(
+          batch.map((m, j) => ({
+            memoryId: m.id,
+            profileId: m.profileId,
+            vector: vectors[j] ?? [],
+            contentHash: hashContent(embedText(m)),
+            updatedAt: nowISO(),
+          })),
+        );
+        await setEmbedStatus({
+          state: "indexing",
+          indexed: i + batch.length,
+          total: memories.length,
+        });
+      }
+
+      await setEmbedStatus({ state: "ready", indexed: memories.length, total: memories.length });
+    } while (needsRecheck);
   } finally {
     indexing = false;
   }

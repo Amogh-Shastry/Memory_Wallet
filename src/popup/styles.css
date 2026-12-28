@@ -156,7 +156,7 @@
 }
 
 .profile-bar.menu-open {
-  z-index: 100;
+  z-index: 1000;
 }
 
 .profile-bar:hover {
@@ -264,7 +264,7 @@
 .profile-dropdown-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 998;
   background: var(--bg);
   opacity: 0.32;
 }
@@ -280,7 +280,7 @@
   border-radius: var(--radius-md);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.08);
   padding: 6px;
-  z-index: 100;
+  z-index: 1000;
   transform-origin: top center;
   display: flex;
   flex-direction: column;

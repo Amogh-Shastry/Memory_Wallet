@@ -108,8 +108,10 @@ export class QueryDetector {
   };
 
   private countMessages(): number {
+    // Include current ChatGPT user bubbles ([data-user-message-bubble]) so the
+    // post-send fallback still fires if primary interception misses a send.
     return document.querySelectorAll(
-      'div[data-message-author-role="user"], div[data-testid="user-message"], div.font-claude-message, [data-message-id][data-message-author-role="user"]',
+      '[data-user-message-bubble="true"], div[data-message-author-role="user"], div[data-testid="user-message"], div.font-claude-message, [data-message-id][data-message-author-role="user"]',
     ).length;
   }
 

@@ -293,7 +293,7 @@ export class MemoryRequestModal {
   }
 
   async show(payload: ShowMemoryRequestPayload): Promise<DecisionPayload> {
-    await ensureContentFont();
+    void ensureContentFont();
     return new Promise((resolve) => {
       if (this.host) {
         resolve({ decision: "deny", duration: "once" });

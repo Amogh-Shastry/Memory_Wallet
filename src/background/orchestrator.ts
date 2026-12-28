@@ -1,5 +1,5 @@
 import type { MemoryCategory, MemoryRequest } from "../shared/types";
-import { nowISO, uid } from "../shared/constants";
+import { STORAGE_KEYS, nowISO, uid } from "../shared/constants";
 import {
   DEFAULT_AI_APPS,
   createDefaultProfiles,
@@ -16,7 +16,7 @@ import {
 } from "../shared/storage";
 import { getAccessLevel, setAccessLevel } from "../shared/permissions";
 import { canAutoApprove } from "../shared/consent";
-import { inferCategoriesFromQuery, retrieveRelevantMemories } from "../shared/retrieval";
+import { embedQuery, inferCategoriesFromQuery, retrieveRelevantMemories } from "../shared/retrieval";
 import {
   MSG,
   EMBED_MSG,
@@ -29,6 +29,8 @@ import {
   type SaveImportedMemoriesPayload,
 } from "../shared/messages";
 import { buildContextBlock } from "../shared/contextBlock";
+import { resolvePreviewedMemories, type PreviewRef } from "../shared/previewPin";
+import { upsertRequestLog } from "../shared/requestLog";
 import {
   kickOffIndexing,
   handleEmbedResult,
@@ -51,6 +53,8 @@ const PENDING_TTL_MS = 30 * 1000;
 interface PendingEntry {
   requestId: string;
   at: number;
+  /** Exact memories previewed per profile; Allow shares these, never a fresh retrieval. */
+  previews?: Record<string, PreviewRef[]>;
 }
 type PendingMap = Record<string, PendingEntry>;
 
@@ -88,6 +92,28 @@ async function clearPending(tabId: number): Promise<void> {
     await chrome.storage.session.set({ [PENDING_KEY]: map });
   } catch {
     // ignore
+  }
+}
+
+async function getPendingEntry(tabId: number): Promise<PendingEntry | null> {
+  return (await readPending())[String(tabId)] ?? null;
+}
+
+async function savePendingPreviews(
+  tabId: number,
+  requestId: string,
+  previews: Record<string, PreviewRef[]>,
+): Promise<void> {
+  try {
+    const map = await readPending();
+    const entry = map[String(tabId)];
+    // Only update the card that is still pending; a tab that navigated away
+    // while previews were computing has already been cleared.
+    if (!entry || entry.requestId !== requestId) return;
+    entry.previews = previews;
+    await chrome.storage.session.set({ [PENDING_KEY]: map });
+  } catch {
+    // If session storage is unavailable, approval falls back to fresh retrieval.
   }
 }
 
@@ -146,13 +172,13 @@ async function logRequest(request: MemoryRequest): Promise<void> {
   await saveRequests(requests);
 }
 
-async function updateLoggedRequest(requestId: string, patch: Partial<MemoryRequest>) {
-  const requests = await getRequests();
-  const idx = requests.findIndex((r) => r.id === requestId);
-  if (idx !== -1) {
-    requests[idx] = { ...requests[idx], ...patch };
-    await saveRequests(requests);
-  }
+async function updateLoggedRequest(
+  requestId: string,
+  patch: Partial<MemoryRequest>,
+  fallback?: MemoryRequest,
+) {
+  const next = upsertRequestLog(await getRequests(), requestId, patch, fallback);
+  if (next) await saveRequests(next);
 }
 
 async function sendToTab(tabId: number, message: unknown): Promise<void> {
@@ -223,27 +249,33 @@ export async function handleQueryDetected(
     const profile = profiles.find((p) => p.id === activeProfileId);
 
     await setPending(tabId, baseRequest.id);
-    await logRequest(baseRequest);
     // Pre-compute previews for EVERY profile so the card can switch profiles
-    // instantly. Retrieval is local keyword scoring + general-context fill;
-    // nothing is shared until the user allows. Preview the same number that
+    // instantly. Embed the query at most once across all profiles.
+    // Nothing is shared until the user allows. Preview the same number that
     // approval will actually share so the card's count is never optimistic.
     const previewCount = Math.max(1, Math.min(settings.maxMemoriesPerRequest, 6));
+    let queryVectorPromise: Promise<number[] | null> | null = null;
+    const getQueryVector = () => (queryVectorPromise ??= embedQuery(payload.query));
     const previews: Record<string, PreviewMemory[]> = {};
+    const previewRefs: Record<string, PreviewRef[]> = {};
     for (const p of profiles) {
-      const mems = await retrieveRelevantMemories(payload.query, p.id, previewCount);
+      const mems = await retrieveRelevantMemories(payload.query, p.id, previewCount, getQueryVector);
       previews[p.id] = mems.map((m) => ({
         content: m.content,
         category: m.category,
         source: m.source,
         context: m.context,
       }));
+      previewRefs[p.id] = mems.map((m) => ({ id: m.id, source: m.source }));
     }
     if (!Object.values(previews).some((items) => items.length > 0)) {
       // Asking permission to share nothing trains users to click Allow blindly.
       await clearPending(tabId);
       return { outcome: "no-memories" };
     }
+    // Pin exactly what the card is about to show; Allow must not re-rank.
+    await savePendingPreviews(tabId, baseRequest.id, previewRefs);
+    await logRequest(baseRequest);
 
     const showPayload: ShowMemoryRequestPayload = {
       requestId: baseRequest.id,
@@ -259,7 +291,8 @@ export async function handleQueryDetected(
       previews,
     };
     await sendToTab(tabId, { type: MSG.SHOW_MEMORY_REQUEST, payload: showPayload });
-    return { outcome: "needs-approval" };  } catch (e) {
+    return { outcome: "needs-approval" };
+  } catch (e) {
     console.error("[Memory Wallet] handleQueryDetected failed", e);
     await clearPending(tabId);
     return { outcome: "no-profile" };
@@ -274,6 +307,7 @@ async function approveAndInject(
   tabId: number,
   request: MemoryRequest,
   duration: "once" | "session" | "always",
+  pinned?: PreviewRef[],
 ): Promise<void> {
   const apps = await getAIApplications();
   const appName = apps.find((a) => a.id === request.aiApplicationId)?.name ?? request.aiApplicationId;
@@ -285,21 +319,30 @@ async function approveAndInject(
     requireApproval: (await getSettings()).requireApproval === true,
   };
 
-  await updateLoggedRequest(request.id, {
-    status: "approved",
-    duration,
-    resolvedAt: nowISO(),
-  });
-
-  const memories = await retrieveRelevantMemories(
-    request.query,
-    request.profileId,
-    (await getSettings()).maxMemoriesPerRequest,
+  // `request` is the fallback so standing-grant auto-approvals (which never
+  // went through the pending card log) are still recorded in the audit trail.
+  await updateLoggedRequest(
+    request.id,
+    { status: "approved", duration, resolvedAt: nowISO() },
+    request,
   );
 
-  await updateLoggedRequest(request.id, {
-    matchedMemoryIds: memories.map((m) => m.id),
-  });
+  // A card decision shares exactly what was previewed. Only auto-approve or a
+  // legacy decision without pinned previews retrieves fresh.
+  const pinnedMemories = resolvePreviewedMemories(await getMemories(), request.profileId, pinned);
+  const memories =
+    pinnedMemories ??
+    (await retrieveRelevantMemories(
+      request.query,
+      request.profileId,
+      (await getSettings()).maxMemoriesPerRequest,
+    ));
+
+  await updateLoggedRequest(
+    request.id,
+    { matchedMemoryIds: memories.map((m) => m.id) },
+    request,
+  );
 
   if (memories.length === 0) {
     await sendToTab(tabId, {
@@ -340,6 +383,7 @@ export async function handleRequestDecision(
 ): Promise<void> {
   const requests = await getRequests();
   const request = requests.find((r) => r.id === payload.requestId);
+  const pendingEntry = await getPendingEntry(tabId);
   await clearPending(tabId);
   if (!request || !request.tabId) return;
 
@@ -366,10 +410,16 @@ export async function handleRequestDecision(
     await addSessionGrant(request.aiApplicationId, effectiveProfileId);
   }
 
+  const pinned =
+    pendingEntry?.requestId === request.id
+      ? pendingEntry.previews?.[effectiveProfileId]
+      : undefined;
+
   await approveAndInject(
     request.tabId,
     { ...request, profileId: effectiveProfileId },
     payload.duration,
+    pinned,
   );
 }
 
@@ -423,6 +473,14 @@ export async function initBackground(): Promise<void> {
     // navigation away to an unrelated site would otherwise be invisible.
     // status:"loading" is always delivered and still means the card is gone.
     if (changeInfo.status === "loading" || changeInfo.url) void clearPending(tabId);
+  });
+
+  // Keep the vector index in sync whenever popup, dashboard, or onboarding
+  // adds, edits, imports, or deletes memories.
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[STORAGE_KEYS.memories]) {
+      kickOffIndexing();
+    }
   });
 
   // Offscreen -> background: route embedding results to waiting callers.

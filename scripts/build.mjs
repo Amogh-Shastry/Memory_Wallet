@@ -171,10 +171,14 @@ if (process.argv.includes("--zip")) {
   const testInTmp = join(tmp, "test");
   if (existsSync(testInTmp)) rmSync(testInTmp, { recursive: true, force: true });
   try {
+    if (existsSync("dist.zip")) rmSync("dist.zip", { force: true });
     if (process.platform === "win32") {
-      execSync(`powershell -Command "Compress-Archive -Path '${tmp}\\*' -DestinationPath 'dist.zip' -Force"`, { stdio: "inherit" });
+      execSync(
+        `powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'; Compress-Archive -Path '${tmp}\\*' -DestinationPath 'dist.zip' -Force"`,
+        { stdio: "inherit" },
+      );
     } else {
-      execSync(`zip -r dist.zip ${tmp}/*`, { stdio: "inherit" });
+      execSync(`cd ${tmp} && zip -r ../dist.zip .`, { stdio: "inherit" });
     }
     console.log("Store zip → dist.zip (excludes test harness)");
   } finally {
