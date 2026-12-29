@@ -3,8 +3,10 @@ import { readEditableText } from "./composerText";
 
 // Ordered fallbacks — ChatGPT's markup changes; try newest known first.
 const USER_MESSAGE_SELECTORS = [
-  // Current ChatGPT DOM (2026) uses data-* attributes, not author roles.
-  '[data-user-message-bubble="true"]',
+  // Current ChatGPT DOM (2026): <li data-message-role="user"> wrapping
+  // <div data-user-message-bubble=""> (attribute value is empty, not "true").
+  'li[data-message-role="user"]',
+  "[data-user-message-bubble]",
   'div[data-message-author-role="user"]',
   'article[data-testid^="conversation-turn"] div[data-message-author-role="user"]',
   '[data-testid="user-message"]',
@@ -24,9 +26,11 @@ const SEND_BUTTON_SELECTORS = [
   'button[aria-label*="Send" i]',
 ];
 const ASSISTANT_SELECTORS = [
-  // The assistant reply now lives in [data-dil-response], and no longer has
-  // data-message-author-role. This selector drives one-click import's
-  // "wait until the answer finished streaming" detector.
+  // Current ChatGPT DOM (2026): <li data-message-role="assistant"> wraps the
+  // reply (section[aria-label="DIL content"]) and carries data-message-complete
+  // once streaming finishes. These selectors drive one-click import's
+  // "wait until the answer finished streaming" detector and legacy fallbacks.
+  'li[data-message-role="assistant"]',
   "[data-dil-response]",
   'div[data-message-author-role="assistant"]',
   '[data-testid^="conversation-turn"] div[data-message-author-role="assistant"]',
