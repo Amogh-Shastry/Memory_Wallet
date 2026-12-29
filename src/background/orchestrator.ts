@@ -29,7 +29,13 @@ import {
   type SaveImportedMemoriesPayload,
 } from "../shared/messages";
 import { buildContextBlock } from "../shared/contextBlock";
-import { resolvePreviewedMemories, type PreviewRef } from "../shared/previewPin";
+import {
+  addPins,
+  resolvePreviewedMemories,
+  takePins,
+  type PinStore,
+  type PreviewRef,
+} from "../shared/previewPin";
 import { upsertRequestLog } from "../shared/requestLog";
 import {
   kickOffIndexing,
@@ -54,8 +60,6 @@ const PENDING_TTL_MS = 30 * 1000;
 interface PendingEntry {
   requestId: string;
   at: number;
-  /** Exact memories previewed per profile; Allow shares these, never a fresh retrieval. */
-  previews?: Record<string, PreviewRef[]>;
 }
 type PendingMap = Record<string, PendingEntry>;
 
@@ -96,8 +100,20 @@ async function clearPending(tabId: number): Promise<void> {
   }
 }
 
-async function getPendingEntry(tabId: number): Promise<PendingEntry | null> {
-  return (await readPending())[String(tabId)] ?? null;
+/** Exact memories each card previewed, per request id. Kept apart from the
+ *  pending entry on purpose: that entry expires after PENDING_TTL_MS, and a user
+ *  who reads the card for longer must still get exactly what was shown. */
+const PIN_KEY = "mw_card_previews";
+
+async function takePinnedPreviews(requestId: string): Promise<Record<string, PreviewRef[]> | undefined> {
+  try {
+    const res = await chrome.storage.session.get(PIN_KEY);
+    const { previews, store } = takePins((res[PIN_KEY] as PinStore | undefined) ?? {}, requestId, Date.now());
+    await chrome.storage.session.set({ [PIN_KEY]: store });
+    return previews;
+  } catch {
+    return undefined;
+  }
 }
 
 async function savePendingPreviews(
@@ -111,8 +127,9 @@ async function savePendingPreviews(
     // Only update the card that is still pending; a tab that navigated away
     // while previews were computing has already been cleared.
     if (!entry || entry.requestId !== requestId) return;
-    entry.previews = previews;
-    await chrome.storage.session.set({ [PENDING_KEY]: map });
+    const res = await chrome.storage.session.get(PIN_KEY);
+    const store = addPins((res[PIN_KEY] as PinStore | undefined) ?? {}, requestId, previews, Date.now());
+    await chrome.storage.session.set({ [PIN_KEY]: store });
   } catch {
     // If session storage is unavailable, approval falls back to fresh retrieval.
   }
@@ -386,7 +403,8 @@ export async function handleRequestDecision(
 ): Promise<void> {
   const requests = await getRequests();
   const request = requests.find((r) => r.id === payload.requestId);
-  const pendingEntry = await getPendingEntry(tabId);
+  // Take the pins first so every decision (deny included) consumes them.
+  const pins = request ? await takePinnedPreviews(request.id) : undefined;
   await clearPending(tabId);
   if (!request || !request.tabId) return;
 
@@ -413,10 +431,7 @@ export async function handleRequestDecision(
     await addSessionGrant(request.aiApplicationId, effectiveProfileId);
   }
 
-  const pinned =
-    pendingEntry?.requestId === request.id
-      ? pendingEntry.previews?.[effectiveProfileId]
-      : undefined;
+  const pinned = pins?.[effectiveProfileId];
 
   await approveAndInject(
     request.tabId,
@@ -520,6 +535,7 @@ export async function initBackground(): Promise<void> {
           await clearPending(tabId);
           const requestId = (message.payload as { requestId?: string } | undefined)?.requestId;
           if (requestId) {
+            await takePinnedPreviews(requestId);
             const requests = await getRequests();
             if (requests.some((r) => r.id === requestId && r.status === "pending")) {
               await updateLoggedRequest(requestId, { status: "cancelled", resolvedAt: nowISO() });

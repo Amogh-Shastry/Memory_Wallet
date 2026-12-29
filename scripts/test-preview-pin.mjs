@@ -25,7 +25,7 @@ async function bundle(entry) {
 }
 
 const { upsertRequestLog } = await bundle("src/shared/requestLog.ts");
-const { resolvePreviewedMemories } = await bundle("src/shared/previewPin.ts");
+const { resolvePreviewedMemories, addPins, takePins, PIN_MAX_AGE_MS, PIN_MAX_ENTRIES } = await bundle("src/shared/previewPin.ts");
 
 let passed = 0;
 function check(label, fn) {
@@ -116,6 +116,37 @@ check("an explicit empty preview shares nothing instead of falling back", () => 
 
 check("no pinned preview signals the caller to use fresh retrieval", () => {
   assert.equal(resolvePreviewedMemories(memories, "p1", undefined), null);
+});
+
+check("a pin survives a card that stays open past the old 30 s pending TTL", () => {
+  const t0 = 1_000_000;
+  const pins = { p1: [{ id: "m1", source: "keyword" }] };
+  const store = addPins({}, "req-1", pins, t0);
+  const { previews } = takePins(store, "req-1", t0 + 45_000);
+  assert.deepEqual(previews, pins);
+});
+
+check("a decision consumes its pins exactly once", () => {
+  const store = addPins({}, "req-1", { p1: [] }, 0);
+  const first = takePins(store, "req-1", 10);
+  assert.deepEqual(first.previews, { p1: [] });
+  assert.equal(takePins(first.store, "req-1", 20).previews, undefined);
+});
+
+check("taking one request's pins leaves other tabs' pins alone", () => {
+  let store = addPins({}, "req-a", { p1: [{ id: "m1", source: "keyword" }] }, 0);
+  store = addPins(store, "req-b", { p1: [{ id: "m2", source: "semantic" }] }, 5);
+  const { store: rest } = takePins(store, "req-a", 10);
+  assert.deepEqual(Object.keys(rest), ["req-b"]);
+});
+
+check("very old pins are pruned and the store stays bounded", () => {
+  const old = addPins({}, "req-old", { p1: [] }, 0);
+  assert.equal(takePins(old, "req-old", PIN_MAX_AGE_MS + 1).previews, undefined);
+  let store = {};
+  for (let i = 0; i < PIN_MAX_ENTRIES + 5; i++) store = addPins(store, `r${i}`, { p1: [] }, i);
+  assert.equal(Object.keys(store).length, PIN_MAX_ENTRIES);
+  assert.ok(`r${PIN_MAX_ENTRIES + 4}` in store && !("r0" in store));
 });
 
 console.log(`\n[preview-pin] OK — ${passed} checks passed\n`);

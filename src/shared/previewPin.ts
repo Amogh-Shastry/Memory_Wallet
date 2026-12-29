@@ -40,3 +40,52 @@ export function resolvePreviewedMemories(
   }
   return out;
 }
+
+/**
+ * Pinned previews, stored per request id.
+ *
+ * They used to ride on the tab's pending entry, which expires after 30 s so an
+ * abandoned tab self-heals. A user who read the card for longer than that lost
+ * the pin, and Allow quietly fell back to a fresh retrieval that could share
+ * memories the card never showed. Pins now live on their own, keyed by request
+ * id, until the decision takes them (or they are hours old).
+ */
+export interface PinEntry {
+  at: number;
+  previews: Record<string, PreviewRef[]>;
+}
+export type PinStore = Record<string, PinEntry>;
+
+/** A card open longer than this is long gone; keeps session storage small. */
+export const PIN_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+/** Upper bound on stored pins, newest kept. */
+export const PIN_MAX_ENTRIES = 20;
+
+export function prunePins(store: PinStore, now: number): PinStore {
+  const live = Object.entries(store ?? {})
+    .filter(([, e]) => e && now - e.at <= PIN_MAX_AGE_MS)
+    .sort((a, b) => b[1].at - a[1].at)
+    .slice(0, PIN_MAX_ENTRIES);
+  return Object.fromEntries(live);
+}
+
+export function addPins(
+  store: PinStore,
+  requestId: string,
+  previews: Record<string, PreviewRef[]>,
+  now: number,
+): PinStore {
+  return prunePins({ ...(store ?? {}), [requestId]: { at: now, previews } }, now);
+}
+
+/** Remove and return a request's pins (a decision consumes them exactly once). */
+export function takePins(
+  store: PinStore,
+  requestId: string,
+  now: number,
+): { previews: Record<string, PreviewRef[]> | undefined; store: PinStore } {
+  const pruned = prunePins(store, now);
+  const previews = pruned[requestId]?.previews;
+  delete pruned[requestId];
+  return { previews, store: pruned };
+}
